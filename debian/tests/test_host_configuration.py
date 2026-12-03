@@ -104,6 +104,40 @@ class HostConfigurationTest(unittest.TestCase):
                          self.host.sshd_files('admin', None))
         self.assertFalse(self.host.downloads_moved(config, None))
 
+    def test_preshared_keys_go_to_their_peers_only(self):
+        config = self.config(health_peer=HEALTH)
+        settings = self.host.wireguard_settings(config)
+        health = self.host.health_peer(config, settings)
+        psks = {'172.31.255.2': KEYS[2]}
+        self.assertEqual(TUNNEL + f'PresharedKey = {KEYS[2]}\n'
+                         f'\n# Restricted host-health peer: monitor\n[Peer]\nPublicKey = {KEYS[1]}\n'
+                         'AllowedIPs = 172.31.255.3/32\n', self.host.wireguard_text(settings, 'PRIVATE', health, psks=psks))
+        self.assertEqual(TUNNEL, self.host.wireguard_text(settings, 'PRIVATE', psks={}))
+
+    def test_preshared_key_files_are_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / 'psk'
+            self.assertEqual({}, self.host.preshared_keys(directory))
+            if os.geteuid() != 0:
+                self.skipTest('the root-owner checks need root')
+            directory.mkdir(mode=0o700)
+            key = directory / '172.31.255.2.key'
+            key.write_text(KEYS[2] + '\n')
+            os.chmod(key, 0o600)
+            self.assertEqual({'172.31.255.2': KEYS[2]}, self.host.preshared_keys(directory))
+            os.chmod(key, 0o644)
+            with self.assertRaises(SystemExit):
+                self.host.preshared_keys(directory)
+            os.chmod(key, 0o600)
+            key.write_text('short\n')
+            with self.assertRaises(SystemExit):
+                self.host.preshared_keys(directory)
+            key.unlink()
+            (directory / 'not-an-address.key').write_text(KEYS[2])
+            os.chmod(directory / 'not-an-address.key', 0o600)
+            with self.assertRaises(SystemExit):
+                self.host.preshared_keys(directory)
+
     def test_health_peer_gets_its_tunnel_port_and_reporter_login(self):
         config = self.config(health_peer=HEALTH)
         settings = self.host.wireguard_settings(config)

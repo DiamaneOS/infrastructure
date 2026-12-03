@@ -251,22 +251,31 @@ def management_rules(config):
             source_rules(cidrs, required=False))
 
 
-def wireguard_text(settings, private_key, health=None, collector=None, unlock=None):
+def preshared_line(psks, address):
+    # A peer pair with a pre-shared key adds a symmetric layer to the X25519 handshake.
+    psk = (psks or {}).get(address.removesuffix('/32'))
+    return f'PresharedKey = {psk}\n' if psk else ''
+
+
+def wireguard_text(settings, private_key, health=None, collector=None, unlock=None, psks=None):
     # No shell hooks, DNS override, default route, NAT or saved runtime state.
     text = (f'[Interface]\nAddress = {settings["address"]}\n'
             f'ListenPort = {settings["listen_port"]}\nPrivateKey = {private_key}\n')
     for peer in settings['peers']:
-        text += f'\n[Peer]\nPublicKey = {peer["public_key"]}\nAllowedIPs = {peer["address"]}\n'
+        text += (f'\n[Peer]\nPublicKey = {peer["public_key"]}\nAllowedIPs = {peer["address"]}\n'
+                 + preshared_line(psks, peer['address']))
     if health:
         text += (f'\n# Restricted host-health peer: {health["name"]}\n'
-                 f'[Peer]\nPublicKey = {health["public_key"]}\nAllowedIPs = {health["address"]}\n')
+                 f'[Peer]\nPublicKey = {health["public_key"]}\nAllowedIPs = {health["address"]}\n'
+                 + preshared_line(psks, health['address']))
     for peer in collector['peers'] if collector else []:
         text += (f'\n# Restricted host-health peer: {peer["name"]}\n[Peer]\nPublicKey = {peer["public_key"]}\n'
-                 f'AllowedIPs = {peer["address"]}\nEndpoint = {peer["endpoint"]}\n'
-                 f'PersistentKeepalive = {peer["keepalive"]}\n')
+                 f'AllowedIPs = {peer["address"]}\n' + preshared_line(psks, peer['address'])
+                 + f'Endpoint = {peer["endpoint"]}\nPersistentKeepalive = {peer["keepalive"]}\n')
     if unlock:
         text += (f'\n# Restricted unlock peer: {unlock["name"]}\n'
-                 f'[Peer]\nPublicKey = {unlock["public_key"]}\nAllowedIPs = {unlock["address"]}\n')
+                 f'[Peer]\nPublicKey = {unlock["public_key"]}\nAllowedIPs = {unlock["address"]}\n'
+                 + preshared_line(psks, unlock['address']))
     return text
 
 
@@ -362,6 +371,31 @@ def place_reboot_policy(reboot):
         write(NO_REBOOT, NO_REBOOT_TEXT)
 
 
+def preshared_keys(directory):
+    # Optional per-peer pre-shared keys: <directory>/<peer address>.key, root-only, 32 random bytes in base64.
+    # Both ends of a pair hold the same key. Keys are made and given out by hand, never by this script.
+    if not directory.exists():
+        return {}
+    dir_stat = directory.lstat()
+    if not stat.S_ISDIR(dir_stat.st_mode) or dir_stat.st_uid != 0 or stat.S_IMODE(dir_stat.st_mode) & 0o077:
+        raise SystemExit('WireGuard pre-shared key directory must be a root-only directory')
+    keys = {}
+    for path in sorted(directory.iterdir()):
+        key_stat = path.lstat()
+        if (path.suffix != '.key' or not stat.S_ISREG(key_stat.st_mode) or key_stat.st_uid != 0 or
+                stat.S_IMODE(key_stat.st_mode) & 0o077):
+            raise SystemExit(f'WireGuard pre-shared key {path.name} must be a root-only regular .key file')
+        value = path.read_text().strip()
+        try:
+            valid = len(base64.b64decode(value, validate=True)) == 32 and bool(ipaddress.ip_address(path.stem))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise SystemExit(f'WireGuard pre-shared key {path.name} is not 32 bytes in base64 for a peer address')
+        keys[path.stem] = value
+    return keys
+
+
 def configure_wireguard(settings, health, collector=None, unlock=None):
     directory = Path('/etc/wireguard')
     directory.mkdir(mode=0o700, exist_ok=True)
@@ -377,7 +411,8 @@ def configure_wireguard(settings, health, collector=None, unlock=None):
     if (not stat.S_ISREG(key_stat.st_mode) or key_stat.st_uid != 0 or
             stat.S_IMODE(key_stat.st_mode) & 0o077):
         raise SystemExit('WireGuard private key must be a root-only regular file')
-    text = wireguard_text(settings, key_path.read_text().strip(), health, collector, unlock)
+    text = wireguard_text(settings, key_path.read_text().strip(), health, collector, unlock,
+                          preshared_keys(directory / 'psk'))
     target = directory / 'wg-mgmt.conf'
     unchanged = target.exists() and target.read_text() == text
     write(target, text, 0o600)
