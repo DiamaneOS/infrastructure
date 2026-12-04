@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Backports for OpenSSH only (pinned in preferences.d/50-diamaneos-openssh).
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: trixie-backports
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp

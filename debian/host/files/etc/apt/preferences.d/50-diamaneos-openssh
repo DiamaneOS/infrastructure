@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# OpenSSH from backports for the ML-DSA hybrid host and user keys (10.6 and later).
+# Every other backports package stays at the archive's default priority.
+Package: openssh-client openssh-common openssh-server openssh-sftp-server
+Pin: release n=trixie-backports
+Pin-Priority: 500

@@ -37,6 +37,17 @@ tar -czf "$backup/config-before.tar.gz" -C / "${before[@]}"
 { printf 'flush ruleset\n'; nft list ruleset; } > "$backup/firewall.nft"
 
 install_tree "$HERE/files"
+# OpenSSH 10.6 from backports (sources and pin installed above) for the ML-DSA
+# hybrid keys. The sshd reload below starts the new binary for new connections.
+apt-get update -q
+UCF_FORCE_CONFFOLD=1 apt_install -o Dpkg::Options::=--force-confold \
+  openssh-client openssh-common openssh-server openssh-sftp-server
+dpkg --compare-versions "$(dpkg-query -W -f '${Version}' openssh-server)" ge 1:10.6 || {
+  echo "OpenSSH 10.6 or later required for the ML-DSA hybrid host key" >&2
+  exit 1
+}
+[ -e /etc/ssh/ssh_host_mldsa44_ed25519_key ] ||
+  ssh-keygen -q -t mldsa44-ed25519 -N '' -C "root@$(hostname)" -f /etc/ssh/ssh_host_mldsa44_ed25519_key
 python3 "$HERE/configure-logging"
 rm -f /etc/ssh/sshd_config.d/50-diamaneos.conf
 python3 - <<'PY_CHECK'
@@ -63,11 +74,12 @@ systemctl restart chrony
 
 # Reload sshd only with a valid configuration, so a mistake cannot lock us out.
 sshd -t
-effective=$(sshd -T)
+# OpenSSH 10.6 prints keywords in mixed case, 10.0 in lower case.
+effective=$(sshd -T | awk '{ $1 = tolower($1); print }')
 for setting in 'permitrootlogin no' 'passwordauthentication no' 'kbdinteractiveauthentication no' \
-               'authenticationmethods publickey' 'hostkeyalgorithms ssh-ed25519' \
+               'authenticationmethods publickey' 'hostkeyalgorithms ssh-mldsa44-ed25519,ssh-ed25519' \
                'kexalgorithms mlkem768x25519-sha256' 'ciphers aes256-gcm@openssh.com' \
-               'pubkeyacceptedalgorithms ssh-ed25519,sk-ssh-ed25519@openssh.com' \
+               'pubkeyacceptedalgorithms ssh-mldsa44-ed25519,ssh-ed25519,sk-ssh-ed25519@openssh.com' \
                "allowusers $ADMIN_USER"; do
   printf '%s\n' "$effective" | grep -qxF "$setting" || {
     echo "effective SSH policy differs from the deployment; not reloading" >&2

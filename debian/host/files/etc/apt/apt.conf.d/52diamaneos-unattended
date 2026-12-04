@@ -5,5 +5,6 @@ APT::Periodic::Unattended-Upgrade "1";
 Unattended-Upgrade::Origins-Pattern {
         "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
         "origin=Debian,codename=${distro_codename},label=Debian";
+        "origin=Debian Backports,codename=${distro_codename}-backports,label=Debian Backports";
 };
 Unattended-Upgrade::Remove-Unused-Dependencies "true";

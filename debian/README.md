@@ -38,7 +38,11 @@ prepares WireGuard. `host/apply` installs host policy with a timed firewall
 rollback. Confirm a fresh connection before cancelling that rollback.
 
 SSH management is restricted to WireGuard. The client must support the
-ML-KEM/X25519 hybrid exchange.
+ML-KEM/X25519 hybrid exchange. OpenSSH comes from trixie-backports (10.6 or
+later, pinned to the OpenSSH packages only, updated by unattended upgrades) for
+the ML-DSA-44/Ed25519 hybrid host key `ssh-mldsa44-ed25519`. `host/apply` makes
+that key once. The Ed25519 host key and Ed25519 user keys stay for older
+clients.
 
 Host policy configures volatile journald storage with `RuntimeMaxUse=160M` and
 `MaxRetentionSec=1day` with a new file every hour (`MaxFileSec=1h`, since
